@@ -133,7 +133,7 @@ export function validateLiveSessionCron(cron: string): { valid: boolean; error?:
   if (!window) return { valid: true }; // an invalid expression is validateCronExpression's job to report
 
   const intervalMs = window.nextExpectedRun.getTime() - window.lastExpectedRun.getTime();
-  if (intervalMs < GRACE_WINDOW_MS) {
+  if (intervalMs <= GRACE_WINDOW_MS) {
     return {
       valid: false,
       error: `This cron fires more often than every ${GRACE_WINDOW_MS / 60000} minutes — a live-session task needs at least that long between occurrences, or an unclaimed one is superseded before its notification/prep fallback can run.`,

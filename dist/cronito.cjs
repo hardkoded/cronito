@@ -52895,7 +52895,7 @@ function validateLiveSessionCron(cron) {
   const window2 = getCronWindow(cron);
   if (!window2) return { valid: true };
   const intervalMs = window2.nextExpectedRun.getTime() - window2.lastExpectedRun.getTime();
-  if (intervalMs < GRACE_WINDOW_MS) {
+  if (intervalMs <= GRACE_WINDOW_MS) {
     return {
       valid: false,
       error: `This cron fires more often than every ${GRACE_WINDOW_MS / 6e4} minutes \u2014 a live-session task needs at least that long between occurrences, or an unclaimed one is superseded before its notification/prep fallback can run.`

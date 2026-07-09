@@ -296,4 +296,12 @@ describe('validateLiveSessionCron', () => {
     const result = validateLiveSessionCron('0 11 * * 1');
     expect(result.valid).toBe(true);
   });
+
+  it('rejects a cron spaced exactly at the grace window (zero-width valid window)', () => {
+    // At the instant the 2-minute grace period expires, an exactly-2-minute
+    // interval is simultaneously already superseded by the next occurrence —
+    // there's no moment where the fallback could actually fire.
+    const result = validateLiveSessionCron('*/2 * * * *');
+    expect(result.valid).toBe(false);
+  });
 });
