@@ -77,10 +77,13 @@ export function augmentPathForHeadlessClaude(existingPath: string | undefined): 
   return merged.join(path.delimiter);
 }
 
+export const DEFAULT_HEADLESS_MODEL = 'sonnet';
+export const DEFAULT_HEADLESS_ALLOWED_TOOLS = 'Bash Read Grep Glob';
+
 export async function executePromptHeadless(
   prompt: string,
-  model: string = 'sonnet',
-  allowedTools: string = 'Bash Read Grep Glob',
+  model: string = DEFAULT_HEADLESS_MODEL,
+  allowedTools: string = DEFAULT_HEADLESS_ALLOWED_TOOLS,
   cwd: string = process.cwd()
 ): Promise<ExecutionResult> {
   const startTime = Date.now();

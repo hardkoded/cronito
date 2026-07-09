@@ -215,8 +215,8 @@ program
           type: 'list',
           name: 'cronPreset',
           message: 'When should it run?',
-          choices: (a) =>
-            [
+          choices: (a) => {
+            const presets = [
               { name: 'Every minute', value: '* * * * *' },
               { name: 'Every 5 minutes', value: '*/5 * * * *' },
               { name: 'Every 15 minutes', value: '*/15 * * * *' },
@@ -225,8 +225,11 @@ program
               { name: 'Daily at 9 AM', value: '0 9 * * *' },
               { name: 'Every Monday at 8 AM', value: '0 8 * * 1' },
               { name: 'Custom cron expression', value: 'custom' },
-              // "Every minute" fires more often than the live-session grace window can react to.
-            ].filter((choice) => !a.requiresLiveSession || choice.value !== '* * * * *'),
+            ];
+            // A live-session task fires more often than its grace window can react
+            // to if scheduled every minute, so that preset isn't offered for one.
+            return a.requiresLiveSession ? presets.filter((p) => p.value !== '* * * * *') : presets;
+          },
         },
         {
           type: 'input',

@@ -47187,6 +47187,8 @@ var require_dayjs_min = __commonJS({
 // src/executor.ts
 var executor_exports = {};
 __export(executor_exports, {
+  DEFAULT_HEADLESS_ALLOWED_TOOLS: () => DEFAULT_HEADLESS_ALLOWED_TOOLS,
+  DEFAULT_HEADLESS_MODEL: () => DEFAULT_HEADLESS_MODEL,
   augmentPathForHeadlessClaude: () => augmentPathForHeadlessClaude,
   buildHeadlessPromptCommand: () => buildHeadlessPromptCommand,
   executeCommand: () => executeCommand,
@@ -47236,7 +47238,7 @@ function augmentPathForHeadlessClaude(existingPath) {
   const merged = [...extraDirs, ...currentDirs].filter((dir, index, all) => dir && all.indexOf(dir) === index);
   return merged.join(import_path2.default.delimiter);
 }
-async function executePromptHeadless(prompt, model = "sonnet", allowedTools = "Bash Read Grep Glob", cwd = process.cwd()) {
+async function executePromptHeadless(prompt, model = DEFAULT_HEADLESS_MODEL, allowedTools = DEFAULT_HEADLESS_ALLOWED_TOOLS, cwd = process.cwd()) {
   const startTime = Date.now();
   const env2 = { ...process.env, PATH: augmentPathForHeadlessClaude(process.env.PATH) };
   if (import_fs_extra2.default.existsSync(CRON_OAUTH_TOKEN_PATH)) {
@@ -47287,7 +47289,7 @@ async function getExecutionHistory(taskId, limit = 50) {
     }
   }).filter((log) => log !== null).filter((log) => !taskId || log.taskId === taskId).reverse().slice(0, limit);
 }
-var import_child_process, import_util, import_os2, import_path2, import_fs_extra2, execAsync, CRON_OAUTH_TOKEN_PATH;
+var import_child_process, import_util, import_os2, import_path2, import_fs_extra2, execAsync, CRON_OAUTH_TOKEN_PATH, DEFAULT_HEADLESS_MODEL, DEFAULT_HEADLESS_ALLOWED_TOOLS;
 var init_executor = __esm({
   "src/executor.ts"() {
     "use strict";
@@ -47299,6 +47301,8 @@ var init_executor = __esm({
     init_config();
     execAsync = (0, import_util.promisify)(import_child_process.exec);
     CRON_OAUTH_TOKEN_PATH = import_path2.default.join(import_os2.default.homedir(), ".claude", "cron-oauth-token");
+    DEFAULT_HEADLESS_MODEL = "sonnet";
+    DEFAULT_HEADLESS_ALLOWED_TOOLS = "Bash Read Grep Glob";
   }
 });
 
@@ -52857,8 +52861,8 @@ async function runHeadlessPrep(task, windowKey) {
   const startTime = Date.now();
   const result = await executePromptHeadless(
     task.prepPrompt,
-    task.prepModel ?? "sonnet",
-    task.prepAllowedTools ?? "Bash Read Grep Glob",
+    task.prepModel ?? DEFAULT_HEADLESS_MODEL,
+    task.prepAllowedTools ?? DEFAULT_HEADLESS_ALLOWED_TOOLS,
     task.pwd
   );
   import_fs_extra4.default.outputFileSync(
@@ -53070,17 +53074,19 @@ program2.command("add").description("Add a new scheduled task").action(async () 
         type: "list",
         name: "cronPreset",
         message: "When should it run?",
-        choices: (a) => [
-          { name: "Every minute", value: "* * * * *" },
-          { name: "Every 5 minutes", value: "*/5 * * * *" },
-          { name: "Every 15 minutes", value: "*/15 * * * *" },
-          { name: "Every 30 minutes", value: "*/30 * * * *" },
-          { name: "Every hour", value: "0 * * * *" },
-          { name: "Daily at 9 AM", value: "0 9 * * *" },
-          { name: "Every Monday at 8 AM", value: "0 8 * * 1" },
-          { name: "Custom cron expression", value: "custom" }
-          // "Every minute" fires more often than the live-session grace window can react to.
-        ].filter((choice) => !a.requiresLiveSession || choice.value !== "* * * * *")
+        choices: (a) => {
+          const presets = [
+            { name: "Every minute", value: "* * * * *" },
+            { name: "Every 5 minutes", value: "*/5 * * * *" },
+            { name: "Every 15 minutes", value: "*/15 * * * *" },
+            { name: "Every 30 minutes", value: "*/30 * * * *" },
+            { name: "Every hour", value: "0 * * * *" },
+            { name: "Daily at 9 AM", value: "0 9 * * *" },
+            { name: "Every Monday at 8 AM", value: "0 8 * * 1" },
+            { name: "Custom cron expression", value: "custom" }
+          ];
+          return a.requiresLiveSession ? presets.filter((p) => p.value !== "* * * * *") : presets;
+        }
       },
       {
         type: "input",

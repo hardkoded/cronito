@@ -1,7 +1,12 @@
 import fs from 'fs-extra';
 import { getAllTasks, updateTask, getTask, getPrepOutputPath, getPrepOutputMetaPath } from './config.js';
 import { getCronWindow } from './scheduler.js';
-import { executePromptHeadless, logExecution } from './executor.js';
+import {
+  executePromptHeadless,
+  logExecution,
+  DEFAULT_HEADLESS_MODEL,
+  DEFAULT_HEADLESS_ALLOWED_TOOLS,
+} from './executor.js';
 import { notifyApprovalTaskDue } from './notifier.js';
 import { ExecutionLog, Task } from './types.js';
 
@@ -89,8 +94,8 @@ export async function runHeadlessPrep(task: Task, windowKey: string): Promise<vo
   const startTime = Date.now();
   const result = await executePromptHeadless(
     task.prepPrompt!,
-    task.prepModel ?? 'sonnet',
-    task.prepAllowedTools ?? 'Bash Read Grep Glob',
+    task.prepModel ?? DEFAULT_HEADLESS_MODEL,
+    task.prepAllowedTools ?? DEFAULT_HEADLESS_ALLOWED_TOOLS,
     task.pwd
   );
 

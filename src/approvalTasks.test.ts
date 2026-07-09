@@ -24,16 +24,21 @@ vi.mock('./config.js', () => ({
   getPrepOutputMetaPath: (id: string) => `/tmp/cronito-test/${id}.json`,
 }));
 
-vi.mock('./executor.js', () => ({
-  logExecution: logExecutionMock,
-  executePromptHeadless: executePromptHeadlessMock,
-}));
+vi.mock('./executor.js', async () => {
+  const actual = await vi.importActual<typeof import('./executor.js')>('./executor.js');
+  return {
+    ...actual,
+    logExecution: logExecutionMock,
+    executePromptHeadless: executePromptHeadlessMock,
+  };
+});
 
 vi.mock('./notifier.js', () => ({
   notifyApprovalTaskDue: notifyApprovalTaskDueMock,
 }));
 
 import fs from 'fs-extra';
+import { DEFAULT_HEADLESS_MODEL, DEFAULT_HEADLESS_ALLOWED_TOOLS } from './executor.js';
 import {
   getPendingApprovalTasks,
   completeApprovalTask,
@@ -264,8 +269,8 @@ describe('checkApprovalFallbacks', () => {
 
     expect(executePromptHeadlessMock).toHaveBeenCalledWith(
       'compute the verdict, do not post',
-      'sonnet',
-      'Bash Read Grep Glob',
+      DEFAULT_HEADLESS_MODEL,
+      DEFAULT_HEADLESS_ALLOWED_TOOLS,
       '/tmp'
     );
   });
