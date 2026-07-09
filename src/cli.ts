@@ -9,6 +9,7 @@ import { runScheduler, validateCronExpression, getUpcomingTasks, getTaskMetrics 
 import { getExecutionHistory } from './executor.js';
 import { renderTasksTable, renderUpcomingTasksTable, renderExecutionLogs, renderDashboard } from './ui.js';
 import { runInit } from './init.js';
+import { checkApprovalFallbacks } from './approvalTasks.js';
 import { Task } from './types.js';
 
 const program = new Command();
@@ -106,6 +107,7 @@ program
       } else {
         // Run all pending tasks (default behavior)
         await runScheduler();
+        await checkApprovalFallbacks();
       }
     } catch (error) {
       console.error(chalk.red('Error running scheduler:'), error);
