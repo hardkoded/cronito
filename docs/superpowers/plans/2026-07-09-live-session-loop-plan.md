@@ -23,10 +23,24 @@
 
 ### Task 1: Add vitest and extract a shared cron-window helper in `scheduler.ts`
 
+**Addendum (discovered while finishing Task 12's build verification):** `npm run build` runs `tsc`, whose `outDir` (`typecheck-out/`) recompiles every `src/**/*.ts` file — including test files — into `.js`. Without a vitest config excluding that directory, vitest's default discovery picks up both the `.test.ts` sources and their compiled `typecheck-out/*.test.js` duplicates and runs every test twice. Fixed by adding `vitest.config.ts` at the repo root:
+
+```ts
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    environment: 'node',
+    exclude: ['node_modules/**', 'dist/**', 'typecheck-out/**'],
+  },
+});
+```
+
 **Files:**
 - Modify: `package.json`
 - Modify: `src/scheduler.ts:1-27`
 - Create: `src/scheduler.test.ts`
+- Create: `vitest.config.ts` (see addendum above)
 
 **Interfaces:**
 - Produces: `getCronWindow(cron: string, now?: Date): { lastExpectedRun: Date; nextExpectedRun: Date } | null` — exported from `scheduler.ts`. `nextExpectedRun` is the occurrence immediately after `lastExpectedRun` (not after `now`) — this is what later tasks use to detect a due window has been superseded by a newer occurrence.

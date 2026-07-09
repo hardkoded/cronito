@@ -173,16 +173,38 @@ program
           validate: (val) => (val ? true : 'Task name is required'),
         },
         {
+          type: 'confirm',
+          name: 'requiresLiveSession',
+          message: 'Does this need a live Claude Code session to run (e.g. needs your approval mid-flow)?',
+          default: false,
+        },
+        {
           type: 'input',
           name: 'command',
           message: 'Command to run:',
+          when: (a) => !a.requiresLiveSession,
           validate: (val) => (val ? true : 'Command is required'),
         },
         {
           type: 'input',
           name: 'pwd',
           message: 'Working directory:',
+          when: (a) => !a.requiresLiveSession,
           default: process.cwd(),
+        },
+        {
+          type: 'input',
+          name: 'prompt',
+          message: 'Slash-command or prompt to run in the live session:',
+          when: (a) => a.requiresLiveSession,
+          validate: (val) => (val ? true : 'Prompt is required'),
+        },
+        {
+          type: 'input',
+          name: 'prepPrompt',
+          message:
+            'Anything safe to prep headlessly ahead of time? Must not take the gated action itself (leave blank to skip):',
+          when: (a) => a.requiresLiveSession,
         },
         {
           type: 'list',
@@ -227,13 +249,20 @@ program
       const task: Task = {
         id: uuidv4(),
         name: answers.name,
-        command: answers.command,
+        command: answers.command ?? '',
         cron,
-        pwd: answers.pwd,
+        pwd: answers.pwd ?? process.cwd(),
         enabled: true,
         notifyOnFailure: answers.notifyOnFailure,
         notifyOnSuccess: answers.notifyOnSuccess,
         createdAt: new Date().toISOString(),
+        ...(answers.requiresLiveSession
+          ? {
+              requiresLiveSession: true,
+              prompt: answers.prompt,
+              prepPrompt: answers.prepPrompt || undefined,
+            }
+          : {}),
       };
 
       await addTask(task);
@@ -282,16 +311,40 @@ program
           default: task.name,
         },
         {
+          type: 'confirm',
+          name: 'requiresLiveSession',
+          message: 'Does this need a live Claude Code session to run (e.g. needs your approval mid-flow)?',
+          default: task.requiresLiveSession === true,
+        },
+        {
           type: 'input',
           name: 'command',
           message: 'Command to run:',
           default: task.command,
+          when: (a) => !a.requiresLiveSession,
         },
         {
           type: 'input',
           name: 'pwd',
           message: 'Working directory:',
           default: task.pwd,
+          when: (a) => !a.requiresLiveSession,
+        },
+        {
+          type: 'input',
+          name: 'prompt',
+          message: 'Slash-command or prompt to run in the live session:',
+          default: task.prompt,
+          when: (a) => a.requiresLiveSession,
+          validate: (val) => (val ? true : 'Prompt is required'),
+        },
+        {
+          type: 'input',
+          name: 'prepPrompt',
+          message:
+            'Anything safe to prep headlessly ahead of time? Must not take the gated action itself (leave blank to skip):',
+          default: task.prepPrompt,
+          when: (a) => a.requiresLiveSession,
         },
         {
           type: 'input',
@@ -317,7 +370,17 @@ program
         },
       ]);
 
-      await updateTask(task.id, answers);
+      await updateTask(task.id, {
+        name: answers.name,
+        command: answers.command ?? '',
+        pwd: answers.pwd ?? task.pwd,
+        cron: answers.cron,
+        notifyOnFailure: answers.notifyOnFailure,
+        notifyOnSuccess: answers.notifyOnSuccess,
+        requiresLiveSession: answers.requiresLiveSession || undefined,
+        prompt: answers.requiresLiveSession ? answers.prompt : undefined,
+        prepPrompt: answers.requiresLiveSession ? answers.prepPrompt || undefined : undefined,
+      });
       console.log(chalk.green(`✓ Task "${answers.name}" updated`));
     } catch (error) {
       console.error(chalk.red('Error editing task:'), error);
