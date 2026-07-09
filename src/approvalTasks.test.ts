@@ -38,6 +38,7 @@ vi.mock('./notifier.js', () => ({
 }));
 
 import fs from 'fs-extra';
+import { Task } from './types.js';
 import { DEFAULT_HEADLESS_MODEL, DEFAULT_HEADLESS_ALLOWED_TOOLS } from './executor.js';
 import {
   getPendingApprovalTasks,
@@ -48,7 +49,7 @@ import {
   parseDurationMs,
 } from './approvalTasks.js';
 
-function makeLiveTask(overrides: Record<string, unknown> = {}) {
+function makeLiveTask(overrides: Partial<Task> = {}): Task {
   return {
     id: 'live-task',
     name: 'can-i-tag-weekly reminder',
@@ -177,7 +178,7 @@ describe('runHeadlessPrep', () => {
     });
 
     const task = makeLiveTask({ prepPrompt: 'compute the verdict, do not post' });
-    await runHeadlessPrep(task as any, WINDOW_KEY);
+    await runHeadlessPrep(task, WINDOW_KEY);
 
     expect(fs.readFileSync('/tmp/cronito-test/live-task.md', 'utf-8')).toBe('Verdict: GO');
     expect(fs.readJsonSync('/tmp/cronito-test/live-task.json').windowKey).toBe(WINDOW_KEY);
@@ -196,7 +197,7 @@ describe('runHeadlessPrep', () => {
     });
 
     const task = makeLiveTask({ prepPrompt: 'compute the verdict, do not post' });
-    await runHeadlessPrep(task as any, WINDOW_KEY);
+    await runHeadlessPrep(task, WINDOW_KEY);
 
     expect(fs.readFileSync('/tmp/cronito-test/live-task.md', 'utf-8')).toContain('network error');
     expect(logExecutionMock).toHaveBeenCalledWith(expect.objectContaining({ status: 'failure' }));
