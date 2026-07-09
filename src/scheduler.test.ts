@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { getCronWindow, isTaskDue, getTasksThatShouldRun } from './scheduler.js';
+import { getCronWindow, isTaskDue, getTasksThatShouldRun, getTaskMetrics } from './scheduler.js';
 import { Task } from './types.js';
 
 vi.mock('./config.js', () => ({
@@ -91,5 +91,49 @@ describe('getTasksThatShouldRun', () => {
 
     const due = await getTasksThatShouldRun();
     expect(due.map((t) => t.id)).toEqual(['shell-task']);
+  });
+});
+
+describe('getTaskMetrics stall threshold', () => {
+  it('does not flag a requiresLiveSession task as stalled after only 10 minutes', async () => {
+    const { getAllTasks } = await import('./config.js');
+    const now = new Date(2026, 6, 9, 11, 10, 0); // 10 minutes after a 11:00 local daily cron
+    vi.setSystemTime(now);
+
+    const task = {
+      id: 'live-task',
+      name: 'live',
+      command: '',
+      cron: '0 11 * * *',
+      pwd: '/tmp',
+      enabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      requiresLiveSession: true,
+      prompt: '/some-skill',
+    };
+    (getAllTasks as any).mockResolvedValue([task]);
+
+    const metrics = await getTaskMetrics('live-task', []);
+    expect(metrics.isStalled).toBe(false);
+  });
+
+  it('still flags a plain shell task as stalled after 10 minutes', async () => {
+    const { getAllTasks } = await import('./config.js');
+    const now = new Date(2026, 6, 9, 11, 10, 0);
+    vi.setSystemTime(now);
+
+    const task = {
+      id: 'shell-task',
+      name: 'shell',
+      command: 'echo hi',
+      cron: '0 11 * * *',
+      pwd: '/tmp',
+      enabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    (getAllTasks as any).mockResolvedValue([task]);
+
+    const metrics = await getTaskMetrics('shell-task', []);
+    expect(metrics.isStalled).toBe(true);
   });
 });
