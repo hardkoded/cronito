@@ -52891,6 +52891,10 @@ ${result.stderr}`
     error: result.error
   });
 }
+function parseDurationMs(raw) {
+  const parsed = parseInt(raw, 10);
+  return Number.isNaN(parsed) ? null : parsed;
+}
 function validateLiveSessionCron(cron) {
   const window2 = getCronWindow(cron);
   if (!window2) return { valid: true };
@@ -53019,13 +53023,19 @@ program2.command("complete <taskId>").description("Record the result of a live-s
       process.exit(1);
       return;
     }
+    const durationMs = parseDurationMs(options.duration);
+    if (durationMs === null) {
+      console.error(source_default.red(`Invalid --duration: ${options.duration} (expected a number of milliseconds)`));
+      process.exit(1);
+      return;
+    }
     const task = await getTask(taskId);
     if (!task) {
       console.error(source_default.red(`Task not found: ${taskId}`));
       process.exit(1);
       return;
     }
-    await completeApprovalTask(taskId, options.status, parseInt(options.duration, 10), options.error);
+    await completeApprovalTask(taskId, options.status, durationMs, options.error);
     console.log(source_default.green(`\u2713 Recorded ${options.status} for "${task.name}"`));
   } catch (error) {
     console.error(source_default.red("Error completing task:"), error);

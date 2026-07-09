@@ -128,6 +128,12 @@ export async function runHeadlessPrep(task: Task, windowKey: string): Promise<vo
   });
 }
 
+/** parseInt('abc', 10) is NaN, and JSON.stringify(NaN) silently becomes null, so a malformed --duration flag would otherwise corrupt the logged ExecutionLog without ever raising an error. */
+export function parseDurationMs(raw: string): number | null {
+  const parsed = parseInt(raw, 10);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
 export function validateLiveSessionCron(cron: string): { valid: boolean; error?: string } {
   const window = getCronWindow(cron);
   if (!window) return { valid: true }; // an invalid expression is validateCronExpression's job to report

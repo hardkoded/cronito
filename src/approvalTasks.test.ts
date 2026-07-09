@@ -45,6 +45,7 @@ import {
   checkApprovalFallbacks,
   runHeadlessPrep,
   validateLiveSessionCron,
+  parseDurationMs,
 } from './approvalTasks.js';
 
 function makeLiveTask(overrides: Record<string, unknown> = {}) {
@@ -303,5 +304,18 @@ describe('validateLiveSessionCron', () => {
     // there's no moment where the fallback could actually fire.
     const result = validateLiveSessionCron('*/2 * * * *');
     expect(result.valid).toBe(false);
+  });
+});
+
+describe('parseDurationMs', () => {
+  it('parses a numeric string', () => {
+    expect(parseDurationMs('4200')).toBe(4200);
+  });
+
+  it('returns null for a non-numeric string instead of NaN', () => {
+    // parseInt('abc', 10) is NaN, and JSON.stringify(NaN) silently becomes
+    // null — a malformed --duration flag would otherwise corrupt the logged
+    // ExecutionLog without ever raising an error.
+    expect(parseDurationMs('abc')).toBeNull();
   });
 });

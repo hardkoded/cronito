@@ -14,6 +14,7 @@ import {
   getPendingApprovalTasks,
   completeApprovalTask,
   validateLiveSessionCron,
+  parseDurationMs,
 } from './approvalTasks.js';
 import { Task } from './types.js';
 
@@ -149,6 +150,13 @@ program
         return;
       }
 
+      const durationMs = parseDurationMs(options.duration);
+      if (durationMs === null) {
+        console.error(chalk.red(`Invalid --duration: ${options.duration} (expected a number of milliseconds)`));
+        process.exit(1);
+        return;
+      }
+
       const task = await getTask(taskId);
       if (!task) {
         console.error(chalk.red(`Task not found: ${taskId}`));
@@ -156,7 +164,7 @@ program
         return;
       }
 
-      await completeApprovalTask(taskId, options.status, parseInt(options.duration, 10), options.error);
+      await completeApprovalTask(taskId, options.status, durationMs, options.error);
       console.log(chalk.green(`✓ Recorded ${options.status} for "${task.name}"`));
     } catch (error) {
       console.error(chalk.red('Error completing task:'), error);
