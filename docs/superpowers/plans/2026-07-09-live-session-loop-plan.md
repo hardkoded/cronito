@@ -271,7 +271,10 @@ vi.mock('./config.js', () => ({
 describe('getTasksThatShouldRun', () => {
   it('excludes requiresLiveSession tasks even when due', async () => {
     const { getAllTasks } = await import('./config.js');
-    const now = new Date('2026-07-09T11:00:30.000Z');
+    // Local-time constructor, not a hardcoded UTC string — cron-parser interprets
+    // cron fields in the machine's local timezone (see Task 1's note), so a
+    // hardcoded 'Z' string only matches on UTC machines.
+    const now = new Date(2026, 6, 9, 11, 0, 30);
     vi.setSystemTime(now);
 
     (getAllTasks as any).mockResolvedValue([
@@ -371,7 +374,7 @@ import { getTaskMetrics } from './scheduler.js';
 describe('getTaskMetrics stall threshold', () => {
   it('does not flag a requiresLiveSession task as stalled after only 10 minutes', async () => {
     const { getAllTasks } = await import('./config.js');
-    const now = new Date('2026-07-09T11:10:00.000Z'); // 10 minutes after a 11:00 daily cron
+    const now = new Date(2026, 6, 9, 11, 10, 0); // 10 minutes after a 11:00 local daily cron
     vi.setSystemTime(now);
 
     const task = {
@@ -393,7 +396,7 @@ describe('getTaskMetrics stall threshold', () => {
 
   it('still flags a plain shell task as stalled after 10 minutes', async () => {
     const { getAllTasks } = await import('./config.js');
-    const now = new Date('2026-07-09T11:10:00.000Z');
+    const now = new Date(2026, 6, 9, 11, 10, 0);
     vi.setSystemTime(now);
 
     const task = {
@@ -810,6 +813,12 @@ function makeLiveTask(overrides: Record<string, unknown> = {}) {
   };
 }
 
+// 2026-07-13 is a Monday, matching the '0 11 * * 1' cron above. Built with the
+// local-time Date constructor (not a hardcoded UTC string) because cron-parser
+// interprets cron fields in the machine's local timezone — see Task 1's note.
+const MONDAY_11AM = new Date(2026, 6, 13, 11, 0, 0);
+const WINDOW_KEY = MONDAY_11AM.toISOString();
+
 describe('getPendingApprovalTasks', () => {
   beforeEach(() => {
     getAllTasksMock.mockReset();
@@ -822,7 +831,7 @@ describe('getPendingApprovalTasks', () => {
   });
 
   it('returns a due, unclaimed live-session task and stamps lastClaimedAt', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:00:30.000Z')); // a Monday, 30s after 11:00
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 0, 30)); // 30s after the Monday 11:00 window
     getAllTasksMock.mockResolvedValue([makeLiveTask()]);
 
     const pending = await getPendingApprovalTasks();
@@ -830,14 +839,12 @@ describe('getPendingApprovalTasks', () => {
     expect(pending).toHaveLength(1);
     expect(pending[0].id).toBe('live-task');
     expect(pending[0].prompt).toBe('/can-i-tag-weekly');
-    expect(updateTaskMock).toHaveBeenCalledWith('live-task', { lastClaimedAt: '2026-07-13T11:00:00.000Z' });
+    expect(updateTaskMock).toHaveBeenCalledWith('live-task', { lastClaimedAt: WINDOW_KEY });
   });
 
   it('does not return a task already claimed for the current window', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:00:30.000Z'));
-    getAllTasksMock.mockResolvedValue([
-      makeLiveTask({ lastClaimedAt: '2026-07-13T11:00:00.000Z' }),
-    ]);
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 0, 30));
+    getAllTasksMock.mockResolvedValue([makeLiveTask({ lastClaimedAt: WINDOW_KEY })]);
 
     const pending = await getPendingApprovalTasks();
 
@@ -846,7 +853,7 @@ describe('getPendingApprovalTasks', () => {
   });
 
   it('ignores a plain shell task even if it were somehow due', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:00:30.000Z'));
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 0, 30));
     getAllTasksMock.mockResolvedValue([
       { ...makeLiveTask({}), requiresLiveSession: false, prompt: undefined },
     ]);
@@ -856,13 +863,13 @@ describe('getPendingApprovalTasks', () => {
   });
 
   it('includes prepOutput when a matching prep run has already completed for this window', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:00:30.000Z'));
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 0, 30));
     getAllTasksMock.mockResolvedValue([makeLiveTask()]);
 
     fs.outputFileSync('/tmp/cronito-test/live-task.md', 'Verdict: GO for ui, admin.');
     fs.outputJsonSync('/tmp/cronito-test/live-task.json', {
-      windowKey: '2026-07-13T11:00:00.000Z',
-      generatedAt: '2026-07-13T11:01:00.000Z',
+      windowKey: WINDOW_KEY,
+      generatedAt: new Date(2026, 6, 13, 11, 1, 0).toISOString(),
       status: 'success',
     });
 
@@ -1061,10 +1068,10 @@ describe('runHeadlessPrep', () => {
     });
 
     const task = makeLiveTask({ prepPrompt: 'compute the verdict, do not post' });
-    await runHeadlessPrep(task as any, '2026-07-13T11:00:00.000Z');
+    await runHeadlessPrep(task as any, WINDOW_KEY);
 
     expect(fs.readFileSync('/tmp/cronito-test/live-task.md', 'utf-8')).toBe('Verdict: GO');
-    expect(fs.readJsonSync('/tmp/cronito-test/live-task.json').windowKey).toBe('2026-07-13T11:00:00.000Z');
+    expect(fs.readJsonSync('/tmp/cronito-test/live-task.json').windowKey).toBe(WINDOW_KEY);
     expect(logExecutionMock).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: 'live-task', taskName: 'can-i-tag-weekly reminder (prep)', status: 'success' })
     );
@@ -1080,7 +1087,7 @@ describe('runHeadlessPrep', () => {
     });
 
     const task = makeLiveTask({ prepPrompt: 'compute the verdict, do not post' });
-    await runHeadlessPrep(task as any, '2026-07-13T11:00:00.000Z');
+    await runHeadlessPrep(task as any, WINDOW_KEY);
 
     expect(fs.readFileSync('/tmp/cronito-test/live-task.md', 'utf-8')).toContain('network error');
     expect(logExecutionMock).toHaveBeenCalledWith(expect.objectContaining({ status: 'failure' }));
@@ -1102,7 +1109,7 @@ describe('checkApprovalFallbacks', () => {
   });
 
   it('does nothing inside the 2-minute grace window', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:01:00.000Z')); // 1 minute overdue
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 1, 0)); // 1 minute overdue
     getAllTasksMock.mockResolvedValue([makeLiveTask()]);
 
     await checkApprovalFallbacks();
@@ -1112,20 +1119,18 @@ describe('checkApprovalFallbacks', () => {
   });
 
   it('notifies once past the grace window and stamps lastHandledWindow', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:03:00.000Z')); // 3 minutes overdue
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0)); // 3 minutes overdue
     getAllTasksMock.mockResolvedValue([makeLiveTask()]);
 
     await checkApprovalFallbacks();
 
     expect(notifyApprovalTaskDueMock).toHaveBeenCalledTimes(1);
-    expect(updateTaskMock).toHaveBeenCalledWith('live-task', { lastHandledWindow: '2026-07-13T11:00:00.000Z' });
+    expect(updateTaskMock).toHaveBeenCalledWith('live-task', { lastHandledWindow: WINDOW_KEY });
   });
 
   it('does not re-notify a window already handled', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:04:00.000Z'));
-    getAllTasksMock.mockResolvedValue([
-      makeLiveTask({ lastHandledWindow: '2026-07-13T11:00:00.000Z' }),
-    ]);
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 4, 0));
+    getAllTasksMock.mockResolvedValue([makeLiveTask({ lastHandledWindow: WINDOW_KEY })]);
 
     await checkApprovalFallbacks();
 
@@ -1133,7 +1138,7 @@ describe('checkApprovalFallbacks', () => {
   });
 
   it('kicks off headless prep when prepPrompt is set', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:03:00.000Z'));
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0));
     getAllTasksMock.mockResolvedValue([makeLiveTask({ prepPrompt: 'compute the verdict, do not post' })]);
 
     await checkApprovalFallbacks();
@@ -1149,7 +1154,7 @@ describe('checkApprovalFallbacks', () => {
   });
 
   it('does not attempt prep when prepPrompt is unset', async () => {
-    vi.setSystemTime(new Date('2026-07-13T11:03:00.000Z'));
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0));
     getAllTasksMock.mockResolvedValue([makeLiveTask()]);
 
     await checkApprovalFallbacks();
