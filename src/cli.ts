@@ -9,7 +9,7 @@ import { runScheduler, validateCronExpression, getUpcomingTasks, getTaskMetrics 
 import { getExecutionHistory } from './executor.js';
 import { renderTasksTable, renderUpcomingTasksTable, renderExecutionLogs, renderDashboard } from './ui.js';
 import { runInit } from './init.js';
-import { checkApprovalFallbacks } from './approvalTasks.js';
+import { checkApprovalFallbacks, getPendingApprovalTasks, completeApprovalTask } from './approvalTasks.js';
 import { Task } from './types.js';
 
 const program = new Command();
@@ -111,6 +111,50 @@ program
       }
     } catch (error) {
       console.error(chalk.red('Error running scheduler:'), error);
+      process.exit(1);
+    }
+  });
+
+// ============= PENDING APPROVAL PROMPTS COMMAND =============
+program
+  .command('pending-approval-prompts')
+  .description('List due tasks that require a live Claude Code session (polled by /cronito start-loop)')
+  .action(async () => {
+    try {
+      const pending = await getPendingApprovalTasks();
+      console.log(JSON.stringify(pending));
+    } catch (error) {
+      console.error(chalk.red('Error fetching pending approval prompts:'), error);
+      process.exit(1);
+    }
+  });
+
+// ============= COMPLETE COMMAND =============
+program
+  .command('complete <taskId>')
+  .description('Record the result of a live-session task run (called by /cronito start-loop after executing a prompt)')
+  .requiredOption('--status <status>', 'success or failure')
+  .option('--duration <ms>', 'how long the run took, in milliseconds', '0')
+  .option('--error <message>', 'error message when status is failure')
+  .action(async (taskId: string, options: { status: string; duration: string; error?: string }) => {
+    try {
+      if (options.status !== 'success' && options.status !== 'failure') {
+        console.error(chalk.red(`Invalid --status: ${options.status} (expected "success" or "failure")`));
+        process.exit(1);
+        return;
+      }
+
+      const task = await getTask(taskId);
+      if (!task) {
+        console.error(chalk.red(`Task not found: ${taskId}`));
+        process.exit(1);
+        return;
+      }
+
+      await completeApprovalTask(taskId, options.status, parseInt(options.duration, 10), options.error);
+      console.log(chalk.green(`✓ Recorded ${options.status} for "${task.name}"`));
+    } catch (error) {
+      console.error(chalk.red('Error completing task:'), error);
       process.exit(1);
     }
   });
