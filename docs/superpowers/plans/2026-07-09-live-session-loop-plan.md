@@ -61,14 +61,19 @@ import { describe, it, expect } from 'vitest';
 import { getCronWindow, isTaskDue } from './scheduler.js';
 import { Task } from './types.js';
 
+// cron-parser interprets cron fields in the machine's local timezone (no
+// `utc`/`tz` option is set, matching this file's pre-existing behavior), so
+// expected dates are built with the local-time Date constructor rather than
+// hardcoded UTC ISO strings — both then agree regardless of the machine's TZ.
+
 describe('getCronWindow', () => {
   it('returns the last and next occurrence for a daily cron', () => {
-    const now = new Date('2026-07-09T11:00:30.000Z');
+    const now = new Date(2026, 6, 9, 11, 0, 30); // 30s after an 11:00 local daily cron
     const window = getCronWindow('0 11 * * *', now);
 
     expect(window).not.toBeNull();
-    expect(window!.lastExpectedRun.toISOString()).toBe('2026-07-09T11:00:00.000Z');
-    expect(window!.nextExpectedRun.toISOString()).toBe('2026-07-10T11:00:00.000Z');
+    expect(window!.lastExpectedRun.getTime()).toBe(new Date(2026, 6, 9, 11, 0, 0).getTime());
+    expect(window!.nextExpectedRun.getTime()).toBe(new Date(2026, 6, 10, 11, 0, 0).getTime());
   });
 
   it('returns null for an invalid cron expression', () => {
@@ -90,12 +95,12 @@ describe('isTaskDue', () => {
   }
 
   it('is true within 60 seconds after the scheduled time', () => {
-    const now = new Date('2026-07-09T11:00:45.000Z');
+    const now = new Date(2026, 6, 9, 11, 0, 45);
     expect(isTaskDue(makeTask('0 11 * * *'), now)).toBe(true);
   });
 
   it('is false more than 60 seconds after the scheduled time', () => {
-    const now = new Date('2026-07-09T11:02:00.000Z');
+    const now = new Date(2026, 6, 9, 11, 2, 0);
     expect(isTaskDue(makeTask('0 11 * * *'), now)).toBe(false);
   });
 
