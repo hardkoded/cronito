@@ -1,8 +1,11 @@
 import fs from 'fs-extra';
 import { getAllTasks, updateTask, getTask, getPrepOutputPath, getPrepOutputMetaPath } from './config.js';
 import { getCronWindow } from './scheduler.js';
-import { logExecution } from './executor.js';
-import { ExecutionLog } from './types.js';
+import { executePromptHeadless, logExecution } from './executor.js';
+import { notifyApprovalTaskDue } from './notifier.js';
+import { ExecutionLog, Task } from './types.js';
+
+const GRACE_WINDOW_MS = 2 * 60 * 1000;
 
 export interface PendingApprovalTask {
   id: string;
@@ -73,4 +76,65 @@ export async function completeApprovalTask(
   };
 
   await logExecution(log);
+}
+
+export async function runHeadlessPrep(task: Task, windowKey: string): Promise<void> {
+  const startTime = Date.now();
+  const result = await executePromptHeadless(
+    task.prepPrompt!,
+    task.prepModel ?? 'sonnet',
+    task.prepAllowedTools ?? 'Bash Read Grep Glob',
+    task.pwd
+  );
+
+  fs.outputFileSync(
+    getPrepOutputPath(task.id),
+    result.status === 'success' ? result.stdout : `Prep run failed:\n${result.stderr}`
+  );
+  fs.outputJsonSync(getPrepOutputMetaPath(task.id), {
+    windowKey,
+    generatedAt: new Date().toISOString(),
+    status: result.status,
+  });
+
+  await logExecution({
+    taskId: task.id,
+    taskName: `${task.name} (prep)`,
+    timestamp: new Date().toISOString(),
+    status: result.status,
+    duration: Date.now() - startTime,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    error: result.error,
+  });
+}
+
+export async function checkApprovalFallbacks(): Promise<void> {
+  const tasks = await getAllTasks();
+  const now = new Date();
+
+  for (const task of tasks) {
+    if (!task.enabled || !task.requiresLiveSession) continue;
+
+    const window = getCronWindow(task.cron, now);
+    if (!window) continue;
+
+    const msSinceExpected = now.getTime() - window.lastExpectedRun.getTime();
+    if (msSinceExpected < GRACE_WINDOW_MS) continue; // still inside the grace window
+    if (now.getTime() >= window.nextExpectedRun.getTime()) continue; // superseded by a newer occurrence
+
+    const windowKey = window.lastExpectedRun.toISOString();
+    if (task.lastHandledWindow === windowKey) continue;
+
+    await updateTask(task.id, { lastHandledWindow: windowKey });
+    await notifyApprovalTaskDue(task);
+
+    if (task.prepPrompt) {
+      void runHeadlessPrep(task, windowKey).catch(() => {
+        // runHeadlessPrep already resolves internally via executePromptHeadless's
+        // own try/catch; this only guards against an unexpected fs/log error so
+        // one bad prep run can't throw out of the per-minute scheduler tick.
+      });
+    }
+  }
 }

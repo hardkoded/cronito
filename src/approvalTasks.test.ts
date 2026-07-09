@@ -9,6 +9,13 @@ const { getAllTasksMock, updateTaskMock, getTaskMock, logExecutionMock } = vi.ho
   logExecutionMock: vi.fn(),
 }));
 
+// A separate vi.hoisted call — same hoisting requirement, additive rather
+// than touching the block above.
+const { executePromptHeadlessMock, notifyApprovalTaskDueMock } = vi.hoisted(() => ({
+  executePromptHeadlessMock: vi.fn(),
+  notifyApprovalTaskDueMock: vi.fn(),
+}));
+
 vi.mock('./config.js', () => ({
   getAllTasks: getAllTasksMock,
   updateTask: updateTaskMock,
@@ -19,11 +26,15 @@ vi.mock('./config.js', () => ({
 
 vi.mock('./executor.js', () => ({
   logExecution: logExecutionMock,
-  executePromptHeadless: vi.fn(),
+  executePromptHeadless: executePromptHeadlessMock,
+}));
+
+vi.mock('./notifier.js', () => ({
+  notifyApprovalTaskDue: notifyApprovalTaskDueMock,
 }));
 
 import fs from 'fs-extra';
-import { getPendingApprovalTasks, completeApprovalTask } from './approvalTasks.js';
+import { getPendingApprovalTasks, completeApprovalTask, checkApprovalFallbacks, runHeadlessPrep } from './approvalTasks.js';
 
 function makeLiveTask(overrides: Record<string, unknown> = {}) {
   return {
@@ -135,5 +146,117 @@ describe('completeApprovalTask', () => {
     expect(logExecutionMock).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: 'gone-task', taskName: 'gone-task', status: 'failure', error: 'boom' })
     );
+  });
+});
+
+describe('runHeadlessPrep', () => {
+  beforeEach(() => {
+    executePromptHeadlessMock.mockReset();
+    logExecutionMock.mockReset();
+    fs.removeSync('/tmp/cronito-test');
+  });
+
+  it('writes prep output + meta and logs a success execution', async () => {
+    executePromptHeadlessMock.mockResolvedValue({
+      status: 'success',
+      duration: 1234,
+      stdout: 'Verdict: GO',
+      stderr: '',
+    });
+
+    const task = makeLiveTask({ prepPrompt: 'compute the verdict, do not post' });
+    await runHeadlessPrep(task as any, WINDOW_KEY);
+
+    expect(fs.readFileSync('/tmp/cronito-test/live-task.md', 'utf-8')).toBe('Verdict: GO');
+    expect(fs.readJsonSync('/tmp/cronito-test/live-task.json').windowKey).toBe(WINDOW_KEY);
+    expect(logExecutionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: 'live-task', taskName: 'can-i-tag-weekly reminder (prep)', status: 'success' })
+    );
+  });
+
+  it('writes the failure reason and logs a failure execution when prep fails', async () => {
+    executePromptHeadlessMock.mockResolvedValue({
+      status: 'failure',
+      duration: 500,
+      stdout: '',
+      stderr: 'network error',
+      error: 'network error',
+    });
+
+    const task = makeLiveTask({ prepPrompt: 'compute the verdict, do not post' });
+    await runHeadlessPrep(task as any, WINDOW_KEY);
+
+    expect(fs.readFileSync('/tmp/cronito-test/live-task.md', 'utf-8')).toContain('network error');
+    expect(logExecutionMock).toHaveBeenCalledWith(expect.objectContaining({ status: 'failure' }));
+  });
+});
+
+describe('checkApprovalFallbacks', () => {
+  beforeEach(() => {
+    getAllTasksMock.mockReset();
+    updateTaskMock.mockReset();
+    notifyApprovalTaskDueMock.mockReset();
+    executePromptHeadlessMock.mockReset();
+    executePromptHeadlessMock.mockResolvedValue({ status: 'success', duration: 1, stdout: '', stderr: '' });
+    fs.removeSync('/tmp/cronito-test');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('does nothing inside the 2-minute grace window', async () => {
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 1, 0)); // 1 minute overdue
+    getAllTasksMock.mockResolvedValue([makeLiveTask()]);
+
+    await checkApprovalFallbacks();
+
+    expect(notifyApprovalTaskDueMock).not.toHaveBeenCalled();
+    expect(updateTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('notifies once past the grace window and stamps lastHandledWindow', async () => {
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0)); // 3 minutes overdue
+    getAllTasksMock.mockResolvedValue([makeLiveTask()]);
+
+    await checkApprovalFallbacks();
+
+    expect(notifyApprovalTaskDueMock).toHaveBeenCalledTimes(1);
+    expect(updateTaskMock).toHaveBeenCalledWith('live-task', { lastHandledWindow: WINDOW_KEY });
+  });
+
+  it('does not re-notify a window already handled', async () => {
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 4, 0));
+    getAllTasksMock.mockResolvedValue([makeLiveTask({ lastHandledWindow: WINDOW_KEY })]);
+
+    await checkApprovalFallbacks();
+
+    expect(notifyApprovalTaskDueMock).not.toHaveBeenCalled();
+  });
+
+  it('kicks off headless prep when prepPrompt is set', async () => {
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0));
+    getAllTasksMock.mockResolvedValue([makeLiveTask({ prepPrompt: 'compute the verdict, do not post' })]);
+
+    await checkApprovalFallbacks();
+    // executePromptHeadless is called fire-and-forget; flush microtasks so the assertion is stable.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(executePromptHeadlessMock).toHaveBeenCalledWith(
+      'compute the verdict, do not post',
+      'sonnet',
+      'Bash Read Grep Glob',
+      '/tmp'
+    );
+  });
+
+  it('does not attempt prep when prepPrompt is unset', async () => {
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0));
+    getAllTasksMock.mockResolvedValue([makeLiveTask()]);
+
+    await checkApprovalFallbacks();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(executePromptHeadlessMock).not.toHaveBeenCalled();
   });
 });
