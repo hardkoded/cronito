@@ -15,6 +15,13 @@ export interface PendingApprovalTask {
   prepOutput?: string;
 }
 
+/**
+ * Claiming reads then writes config.json with no lock, so two concurrent
+ * `cronito pending-approval-prompts` processes (e.g. two `/cronito start-loop`
+ * sessions polling at once) can race and both claim the same task. Accepted
+ * for now — the expected usage is one user, occasionally one loop; real
+ * cross-process locking is a disproportionate fix for that.
+ */
 export async function getPendingApprovalTasks(): Promise<PendingApprovalTask[]> {
   const tasks = await getAllTasks();
   const now = new Date();
@@ -109,6 +116,20 @@ export async function runHeadlessPrep(task: Task, windowKey: string): Promise<vo
   });
 }
 
+export function validateLiveSessionCron(cron: string): { valid: boolean; error?: string } {
+  const window = getCronWindow(cron);
+  if (!window) return { valid: true }; // an invalid expression is validateCronExpression's job to report
+
+  const intervalMs = window.nextExpectedRun.getTime() - window.lastExpectedRun.getTime();
+  if (intervalMs < GRACE_WINDOW_MS) {
+    return {
+      valid: false,
+      error: `This cron fires more often than every ${GRACE_WINDOW_MS / 60000} minutes — a live-session task needs at least that long between occurrences, or an unclaimed one is superseded before its notification/prep fallback can run.`,
+    };
+  }
+  return { valid: true };
+}
+
 export async function checkApprovalFallbacks(): Promise<void> {
   const tasks = await getAllTasks();
   const now = new Date();
@@ -125,6 +146,7 @@ export async function checkApprovalFallbacks(): Promise<void> {
 
     const windowKey = window.lastExpectedRun.toISOString();
     if (task.lastHandledWindow === windowKey) continue;
+    if (task.lastClaimedAt === windowKey) continue; // a live loop already has this one
 
     await updateTask(task.id, { lastHandledWindow: windowKey });
     await notifyApprovalTaskDue(task);

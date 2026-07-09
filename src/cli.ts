@@ -9,7 +9,12 @@ import { runScheduler, validateCronExpression, getUpcomingTasks, getTaskMetrics 
 import { getExecutionHistory } from './executor.js';
 import { renderTasksTable, renderUpcomingTasksTable, renderExecutionLogs, renderDashboard } from './ui.js';
 import { runInit } from './init.js';
-import { checkApprovalFallbacks, getPendingApprovalTasks, completeApprovalTask } from './approvalTasks.js';
+import {
+  checkApprovalFallbacks,
+  getPendingApprovalTasks,
+  completeApprovalTask,
+  validateLiveSessionCron,
+} from './approvalTasks.js';
 import { Task } from './types.js';
 
 const program = new Command();
@@ -210,25 +215,32 @@ program
           type: 'list',
           name: 'cronPreset',
           message: 'When should it run?',
-          choices: [
-            { name: 'Every minute', value: '* * * * *' },
-            { name: 'Every 5 minutes', value: '*/5 * * * *' },
-            { name: 'Every 15 minutes', value: '*/15 * * * *' },
-            { name: 'Every 30 minutes', value: '*/30 * * * *' },
-            { name: 'Every hour', value: '0 * * * *' },
-            { name: 'Daily at 9 AM', value: '0 9 * * *' },
-            { name: 'Every Monday at 8 AM', value: '0 8 * * 1' },
-            { name: 'Custom cron expression', value: 'custom' },
-          ],
+          choices: (a) =>
+            [
+              { name: 'Every minute', value: '* * * * *' },
+              { name: 'Every 5 minutes', value: '*/5 * * * *' },
+              { name: 'Every 15 minutes', value: '*/15 * * * *' },
+              { name: 'Every 30 minutes', value: '*/30 * * * *' },
+              { name: 'Every hour', value: '0 * * * *' },
+              { name: 'Daily at 9 AM', value: '0 9 * * *' },
+              { name: 'Every Monday at 8 AM', value: '0 8 * * 1' },
+              { name: 'Custom cron expression', value: 'custom' },
+              // "Every minute" fires more often than the live-session grace window can react to.
+            ].filter((choice) => !a.requiresLiveSession || choice.value !== '* * * * *'),
         },
         {
           type: 'input',
           name: 'cron',
           message: 'Enter cron expression (minute, hour, day, month, day-of-week):',
           when: (answers) => answers.cronPreset === 'custom',
-          validate: (val) => {
+          validate: (val, answers) => {
             const result = validateCronExpression(val);
-            return result.valid ? true : result.error || 'Invalid cron expression';
+            if (!result.valid) return result.error || 'Invalid cron expression';
+            if (answers?.requiresLiveSession) {
+              const liveSessionResult = validateLiveSessionCron(val);
+              if (!liveSessionResult.valid) return liveSessionResult.error || 'Invalid cron expression';
+            }
+            return true;
           },
         },
         {
@@ -351,9 +363,14 @@ program
           name: 'cron',
           message: 'Cron expression:',
           default: task.cron,
-          validate: (val) => {
+          validate: (val, answers) => {
             const result = validateCronExpression(val);
-            return result.valid ? true : result.error || 'Invalid cron expression';
+            if (!result.valid) return result.error || 'Invalid cron expression';
+            if (answers?.requiresLiveSession) {
+              const liveSessionResult = validateLiveSessionCron(val);
+              if (!liveSessionResult.valid) return liveSessionResult.error || 'Invalid cron expression';
+            }
+            return true;
           },
         },
         {

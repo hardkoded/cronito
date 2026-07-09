@@ -52882,6 +52882,18 @@ ${result.stderr}`
     error: result.error
   });
 }
+function validateLiveSessionCron(cron) {
+  const window2 = getCronWindow(cron);
+  if (!window2) return { valid: true };
+  const intervalMs = window2.nextExpectedRun.getTime() - window2.lastExpectedRun.getTime();
+  if (intervalMs < GRACE_WINDOW_MS) {
+    return {
+      valid: false,
+      error: `This cron fires more often than every ${GRACE_WINDOW_MS / 6e4} minutes \u2014 a live-session task needs at least that long between occurrences, or an unclaimed one is superseded before its notification/prep fallback can run.`
+    };
+  }
+  return { valid: true };
+}
 async function checkApprovalFallbacks() {
   const tasks = await getAllTasks();
   const now = /* @__PURE__ */ new Date();
@@ -52894,6 +52906,7 @@ async function checkApprovalFallbacks() {
     if (now.getTime() >= window2.nextExpectedRun.getTime()) continue;
     const windowKey = window2.lastExpectedRun.toISOString();
     if (task.lastHandledWindow === windowKey) continue;
+    if (task.lastClaimedAt === windowKey) continue;
     await updateTask(task.id, { lastHandledWindow: windowKey });
     await notifyApprovalTaskDue(task);
     if (task.prepPrompt) {
@@ -53057,7 +53070,7 @@ program2.command("add").description("Add a new scheduled task").action(async () 
         type: "list",
         name: "cronPreset",
         message: "When should it run?",
-        choices: [
+        choices: (a) => [
           { name: "Every minute", value: "* * * * *" },
           { name: "Every 5 minutes", value: "*/5 * * * *" },
           { name: "Every 15 minutes", value: "*/15 * * * *" },
@@ -53066,16 +53079,22 @@ program2.command("add").description("Add a new scheduled task").action(async () 
           { name: "Daily at 9 AM", value: "0 9 * * *" },
           { name: "Every Monday at 8 AM", value: "0 8 * * 1" },
           { name: "Custom cron expression", value: "custom" }
-        ]
+          // "Every minute" fires more often than the live-session grace window can react to.
+        ].filter((choice) => !a.requiresLiveSession || choice.value !== "* * * * *")
       },
       {
         type: "input",
         name: "cron",
         message: "Enter cron expression (minute, hour, day, month, day-of-week):",
         when: (answers2) => answers2.cronPreset === "custom",
-        validate: (val) => {
+        validate: (val, answers2) => {
           const result = validateCronExpression(val);
-          return result.valid ? true : result.error || "Invalid cron expression";
+          if (!result.valid) return result.error || "Invalid cron expression";
+          if (answers2?.requiresLiveSession) {
+            const liveSessionResult = validateLiveSessionCron(val);
+            if (!liveSessionResult.valid) return liveSessionResult.error || "Invalid cron expression";
+          }
+          return true;
         }
       },
       {
@@ -53182,9 +53201,14 @@ program2.command("edit <taskId>").description("Edit an existing task").action(as
         name: "cron",
         message: "Cron expression:",
         default: task.cron,
-        validate: (val) => {
+        validate: (val, answers2) => {
           const result = validateCronExpression(val);
-          return result.valid ? true : result.error || "Invalid cron expression";
+          if (!result.valid) return result.error || "Invalid cron expression";
+          if (answers2?.requiresLiveSession) {
+            const liveSessionResult = validateLiveSessionCron(val);
+            if (!liveSessionResult.valid) return liveSessionResult.error || "Invalid cron expression";
+          }
+          return true;
         }
       },
       {

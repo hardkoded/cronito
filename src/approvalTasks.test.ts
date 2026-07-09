@@ -34,7 +34,13 @@ vi.mock('./notifier.js', () => ({
 }));
 
 import fs from 'fs-extra';
-import { getPendingApprovalTasks, completeApprovalTask, checkApprovalFallbacks, runHeadlessPrep } from './approvalTasks.js';
+import {
+  getPendingApprovalTasks,
+  completeApprovalTask,
+  checkApprovalFallbacks,
+  runHeadlessPrep,
+  validateLiveSessionCron,
+} from './approvalTasks.js';
 
 function makeLiveTask(overrides: Record<string, unknown> = {}) {
   return {
@@ -234,6 +240,20 @@ describe('checkApprovalFallbacks', () => {
     expect(notifyApprovalTaskDueMock).not.toHaveBeenCalled();
   });
 
+  it('does not notify or prep a window a live loop has already claimed', async () => {
+    vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0)); // 3 minutes overdue, past the grace window
+    getAllTasksMock.mockResolvedValue([
+      makeLiveTask({ lastClaimedAt: WINDOW_KEY, prepPrompt: 'compute the verdict, do not post' }),
+    ]);
+
+    await checkApprovalFallbacks();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(notifyApprovalTaskDueMock).not.toHaveBeenCalled();
+    expect(executePromptHeadlessMock).not.toHaveBeenCalled();
+    expect(updateTaskMock).not.toHaveBeenCalled();
+  });
+
   it('kicks off headless prep when prepPrompt is set', async () => {
     vi.setSystemTime(new Date(2026, 6, 13, 11, 3, 0));
     getAllTasksMock.mockResolvedValue([makeLiveTask({ prepPrompt: 'compute the verdict, do not post' })]);
@@ -258,5 +278,17 @@ describe('checkApprovalFallbacks', () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(executePromptHeadlessMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('validateLiveSessionCron', () => {
+  it('rejects a cron that fires more often than the grace window', () => {
+    const result = validateLiveSessionCron('* * * * *'); // every minute, grace window is 2 minutes
+    expect(result.valid).toBe(false);
+  });
+
+  it('accepts a cron with occurrences spaced further apart than the grace window', () => {
+    const result = validateLiveSessionCron('0 11 * * 1');
+    expect(result.valid).toBe(true);
   });
 });
