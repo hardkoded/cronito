@@ -672,9 +672,13 @@ Create `src/notifier.test.ts`:
 ```ts
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const execFileMock = vi.fn((_cmd: string, _args: string[], callback: (err: Error | null) => void) => {
-  callback(null);
-});
+// vi.mock factories are hoisted above top-level const/let, so execFileMock must
+// be declared via vi.hoisted to be visible inside the factory below.
+const { execFileMock } = vi.hoisted(() => ({
+  execFileMock: vi.fn((_cmd: string, _args: string[], callback: (err: Error | null) => void) => {
+    callback(null);
+  }),
+}));
 
 vi.mock('child_process', () => ({
   execFile: execFileMock,
@@ -782,10 +786,14 @@ Create `src/approvalTasks.test.ts`:
 ```ts
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const getAllTasksMock = vi.fn();
-const updateTaskMock = vi.fn();
-const getTaskMock = vi.fn();
-const logExecutionMock = vi.fn();
+// vi.mock factories are hoisted above top-level const/let, so every mock these
+// factories reference must be declared via vi.hoisted first.
+const { getAllTasksMock, updateTaskMock, getTaskMock, logExecutionMock } = vi.hoisted(() => ({
+  getAllTasksMock: vi.fn(),
+  updateTaskMock: vi.fn(),
+  getTaskMock: vi.fn(),
+  logExecutionMock: vi.fn(),
+}));
 
 vi.mock('./config.js', () => ({
   getAllTasks: getAllTasksMock,
@@ -1038,14 +1046,17 @@ Add to `src/approvalTasks.test.ts` (extend the existing mocks first — change t
 Replace the existing `vi.mock('./executor.js', ...)` block with:
 
 ```ts
-const executePromptHeadlessMock = vi.fn();
+// A separate vi.hoisted call (Task 8 already declared one above) — same
+// hoisting requirement, additive rather than touching Task 8's block.
+const { executePromptHeadlessMock, notifyApprovalTaskDueMock } = vi.hoisted(() => ({
+  executePromptHeadlessMock: vi.fn(),
+  notifyApprovalTaskDueMock: vi.fn(),
+}));
 
 vi.mock('./executor.js', () => ({
   logExecution: logExecutionMock,
   executePromptHeadless: executePromptHeadlessMock,
 }));
-
-const notifyApprovalTaskDueMock = vi.fn();
 
 vi.mock('./notifier.js', () => ({
   notifyApprovalTaskDue: notifyApprovalTaskDueMock,
