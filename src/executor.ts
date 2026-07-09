@@ -63,6 +63,20 @@ export function buildHeadlessPromptCommand(prompt: string, model: string, allowe
   return `claude -p '${escapedPrompt}' --model ${model} --allowedTools "${allowedTools}"`;
 }
 
+/**
+ * cron's own PATH is famously minimal (often just /usr/bin:/bin), so a
+ * headless `claude -p` invocation fails with "command not found" if claude
+ * lives somewhere cron never looks — e.g. ~/.local/bin, a common install
+ * location. Prepends common global install dirs without hardcoding any
+ * specific user's home directory.
+ */
+export function augmentPathForHeadlessClaude(existingPath: string | undefined): string {
+  const extraDirs = [path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const currentDirs = existingPath ? existingPath.split(path.delimiter) : [];
+  const merged = [...extraDirs, ...currentDirs].filter((dir, index, all) => dir && all.indexOf(dir) === index);
+  return merged.join(path.delimiter);
+}
+
 export async function executePromptHeadless(
   prompt: string,
   model: string = 'sonnet',
@@ -71,7 +85,7 @@ export async function executePromptHeadless(
 ): Promise<ExecutionResult> {
   const startTime = Date.now();
 
-  const env = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentPathForHeadlessClaude(process.env.PATH) };
   if (fs.existsSync(CRON_OAUTH_TOKEN_PATH)) {
     env.CLAUDE_CODE_OAUTH_TOKEN = fs.readFileSync(CRON_OAUTH_TOKEN_PATH, 'utf-8').trim();
   }
