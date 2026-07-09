@@ -7,6 +7,7 @@ const CONFIG_DIR = path.join(os.homedir(), '.cronito');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const HISTORY_FILE = path.join(CONFIG_DIR, 'history.jsonl');
 const STATE_FILE = path.join(CONFIG_DIR, 'state.json');
+const PREP_OUTPUT_DIR = path.join(CONFIG_DIR, 'prep-output');
 
 export async function initializeConfig() {
   if (!fs.existsSync(CONFIG_DIR)) {
@@ -79,4 +80,12 @@ export function getHistoryFile(): string {
 
 export function getStateFile(): string {
   return STATE_FILE;
+}
+
+export function getPrepOutputPath(taskId: string): string {
+  return path.join(PREP_OUTPUT_DIR, `${taskId}.md`);
+}
+
+export function getPrepOutputMetaPath(taskId: string): string {
+  return path.join(PREP_OUTPUT_DIR, `${taskId}.json`);
 }
