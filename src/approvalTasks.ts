@@ -20,6 +20,14 @@ export interface PendingApprovalTask {
   prepOutput?: string;
 }
 
+/** The task's current cron window, or null if its cron is invalid or that window has already been superseded by a newer occurrence. */
+function currentWindow(task: Task, now: Date) {
+  const window = getCronWindow(task.cron, now);
+  if (!window) return null;
+  if (now.getTime() >= window.nextExpectedRun.getTime()) return null; // superseded by a newer occurrence
+  return window;
+}
+
 /**
  * Claiming reads then writes config.json with no lock, so two concurrent
  * `cronito pending-approval-prompts` processes (e.g. two `/cronito start-loop`
@@ -35,12 +43,11 @@ export async function getPendingApprovalTasks(): Promise<PendingApprovalTask[]> 
   for (const task of tasks) {
     if (!task.enabled || !task.requiresLiveSession || !task.prompt) continue;
 
-    const window = getCronWindow(task.cron, now);
+    const window = currentWindow(task, now);
     if (!window) continue;
 
     const windowKey = window.lastExpectedRun.toISOString();
     if (task.lastClaimedAt === windowKey) continue;
-    if (now.getTime() >= window.nextExpectedRun.getTime()) continue; // superseded by a newer occurrence
 
     await updateTask(task.id, { lastClaimedAt: windowKey });
 
@@ -142,12 +149,11 @@ export async function checkApprovalFallbacks(): Promise<void> {
   for (const task of tasks) {
     if (!task.enabled || !task.requiresLiveSession) continue;
 
-    const window = getCronWindow(task.cron, now);
+    const window = currentWindow(task, now);
     if (!window) continue;
 
     const msSinceExpected = now.getTime() - window.lastExpectedRun.getTime();
     if (msSinceExpected < GRACE_WINDOW_MS) continue; // still inside the grace window
-    if (now.getTime() >= window.nextExpectedRun.getTime()) continue; // superseded by a newer occurrence
 
     const windowKey = window.lastExpectedRun.toISOString();
     if (task.lastHandledWindow === windowKey) continue;

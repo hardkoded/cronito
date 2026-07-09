@@ -52811,17 +52811,22 @@ var import_fs_extra4 = __toESM(require_lib3(), 1);
 init_config();
 init_executor();
 var GRACE_WINDOW_MS = 2 * 60 * 1e3;
+function currentWindow(task, now) {
+  const window2 = getCronWindow(task.cron, now);
+  if (!window2) return null;
+  if (now.getTime() >= window2.nextExpectedRun.getTime()) return null;
+  return window2;
+}
 async function getPendingApprovalTasks() {
   const tasks = await getAllTasks();
   const now = /* @__PURE__ */ new Date();
   const pending = [];
   for (const task of tasks) {
     if (!task.enabled || !task.requiresLiveSession || !task.prompt) continue;
-    const window2 = getCronWindow(task.cron, now);
+    const window2 = currentWindow(task, now);
     if (!window2) continue;
     const windowKey = window2.lastExpectedRun.toISOString();
     if (task.lastClaimedAt === windowKey) continue;
-    if (now.getTime() >= window2.nextExpectedRun.getTime()) continue;
     await updateTask(task.id, { lastClaimedAt: windowKey });
     pending.push({
       id: task.id,
@@ -52903,11 +52908,10 @@ async function checkApprovalFallbacks() {
   const now = /* @__PURE__ */ new Date();
   for (const task of tasks) {
     if (!task.enabled || !task.requiresLiveSession) continue;
-    const window2 = getCronWindow(task.cron, now);
+    const window2 = currentWindow(task, now);
     if (!window2) continue;
     const msSinceExpected = now.getTime() - window2.lastExpectedRun.getTime();
     if (msSinceExpected < GRACE_WINDOW_MS) continue;
-    if (now.getTime() >= window2.nextExpectedRun.getTime()) continue;
     const windowKey = window2.lastExpectedRun.toISOString();
     if (task.lastHandledWindow === windowKey) continue;
     if (task.lastClaimedAt === windowKey) continue;
