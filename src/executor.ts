@@ -1,5 +1,7 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import os from 'os';
+import path from 'path';
 import fs from 'fs-extra';
 import { ExecutionLog } from './types.js';
 import { getHistoryFile } from './config.js';
@@ -37,6 +39,54 @@ export async function executeCommand(
     return {
       status: 'success',
       duration,
+      stdout,
+      stderr,
+    };
+  } catch (error) {
+    const duration = Date.now() - startTime;
+    const errorMessage = error instanceof Error ? error.message : String(error);
+
+    return {
+      status: 'failure',
+      duration,
+      stdout: '',
+      stderr: errorMessage,
+      error: errorMessage,
+    };
+  }
+}
+
+const CRON_OAUTH_TOKEN_PATH = path.join(os.homedir(), '.claude', 'cron-oauth-token');
+
+export function buildHeadlessPromptCommand(prompt: string, model: string, allowedTools: string): string {
+  const escapedPrompt = prompt.replace(/'/g, `'\\''`);
+  return `claude -p '${escapedPrompt}' --model ${model} --allowedTools "${allowedTools}"`;
+}
+
+export async function executePromptHeadless(
+  prompt: string,
+  model: string = 'sonnet',
+  allowedTools: string = 'Bash Read Grep Glob',
+  cwd: string = process.cwd()
+): Promise<ExecutionResult> {
+  const startTime = Date.now();
+
+  const env = { ...process.env };
+  if (fs.existsSync(CRON_OAUTH_TOKEN_PATH)) {
+    env.CLAUDE_CODE_OAUTH_TOKEN = fs.readFileSync(CRON_OAUTH_TOKEN_PATH, 'utf-8').trim();
+  }
+
+  try {
+    const { stdout, stderr } = await execAsync(buildHeadlessPromptCommand(prompt, model, allowedTools), {
+      cwd,
+      env,
+      timeout: 3600000, // 1 hour timeout, matching executeCommand
+      maxBuffer: 10 * 1024 * 1024,
+    });
+
+    return {
+      status: 'success',
+      duration: Date.now() - startTime,
       stdout,
       stderr,
     };
