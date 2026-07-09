@@ -1,6 +1,14 @@
-import { describe, it, expect } from 'vitest';
-import { getCronWindow, isTaskDue } from './scheduler.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { getCronWindow, isTaskDue, getTasksThatShouldRun } from './scheduler.js';
 import { Task } from './types.js';
+
+vi.mock('./config.js', () => ({
+  getAllTasks: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // cron-parser interprets cron fields in the machine's local timezone (no
 // `utc`/`tz` option is set, matching this file's pre-existing behavior), so
@@ -47,5 +55,41 @@ describe('isTaskDue', () => {
 
   it('is false for an invalid cron expression', () => {
     expect(isTaskDue(makeTask('not a cron'), new Date())).toBe(false);
+  });
+});
+
+describe('getTasksThatShouldRun', () => {
+  it('excludes requiresLiveSession tasks even when due', async () => {
+    const { getAllTasks } = await import('./config.js');
+    // Local-time constructor, not a hardcoded UTC string — cron-parser interprets
+    // cron fields in the machine's local timezone (see the note above).
+    const now = new Date(2026, 6, 9, 11, 0, 30);
+    vi.setSystemTime(now);
+
+    (getAllTasks as any).mockResolvedValue([
+      {
+        id: 'shell-task',
+        name: 'shell',
+        command: 'echo hi',
+        cron: '0 11 * * *',
+        pwd: '/tmp',
+        enabled: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'live-task',
+        name: 'live',
+        command: '',
+        cron: '0 11 * * *',
+        pwd: '/tmp',
+        enabled: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        requiresLiveSession: true,
+        prompt: '/some-skill',
+      },
+    ]);
+
+    const due = await getTasksThatShouldRun();
+    expect(due.map((t) => t.id)).toEqual(['shell-task']);
   });
 });

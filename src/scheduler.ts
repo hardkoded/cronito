@@ -37,6 +37,7 @@ export async function getTasksThatShouldRun(): Promise<Task[]> {
 
   return tasks.filter((task) => {
     if (!task.enabled) return false;
+    if (task.requiresLiveSession) return false;
     return isTaskDue(task, now);
   });
 }
