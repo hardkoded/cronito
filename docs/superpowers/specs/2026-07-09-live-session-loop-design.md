@@ -38,8 +38,11 @@ export interface Task {
   prepPrompt?: string;           // explicitly non-gated variant of `prompt` — must not take the gated action itself
   prepModel?: string;            // default 'sonnet'
   prepAllowedTools?: string;     // default a minimal read-only set, e.g. "Bash Read Grep Glob"
+  lastHandledWindow?: string;    // ISO timestamp of the occurrence the grace-window fallback (notify + prep) last handled — separate from lastClaimedAt so notifying doesn't block a later live-loop claim, and claiming doesn't block re-notifying a still-different window
 }
 ```
+
+Also: `cronito health`/`dashboard`'s existing stall check flags any task overdue by more than 5 minutes. That's wrong for `requiresLiveSession` tasks, which are *expected* to sit unclaimed while waiting on a human — so their stall threshold is widened to 24 hours instead of 5 minutes.
 
 - `requiresLiveSession` unset/false: `command`, `pwd`, cron-driven headless execution — completely unchanged.
 - `requiresLiveSession: true`: `runScheduler()` (the cron path) never executes it via `child_process.exec`. `command`/`pwd` are not required for these tasks. Its fates are: the notification fallback, an optional headless prep run (if `prepPrompt` is set), or being claimed by a live loop (see below) — not mutually exclusive; prep and notification both happen on the same unclaimed-after-grace-window path.
