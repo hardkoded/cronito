@@ -563,12 +563,14 @@ git commit -m "Add prep-output path helpers to config.ts"
 
 ### Task 6: `executePromptHeadless` in `executor.ts`
 
+**Addendum (found in deep-review, Joe's security pass):** the original design below built a shell command *string* (`exec`) with `prompt` escaped but `model`/`allowedTools` interpolated unescaped — both come from task config a user sets via `cronito add`/`edit`, so a value containing a stray `"` or `;` could break out of the quoting and inject shell syntax. Fixed by using `execFile` with an argv array instead of `exec` with a built string: `buildHeadlessPromptCommand(...): string` became `buildHeadlessPromptArgs(prompt, model, allowedTools): string[]` (`['-p', prompt, '--model', model, '--allowedTools', allowedTools]`), passed directly to `execFile('claude', args, {...})`. No shell is invoked, so there's no escaping surface at all — simpler and strictly safer than escaping three values by hand.
+
 **Files:**
 - Modify: `src/executor.ts`
 - Create: `src/executor.test.ts`
 
 **Interfaces:**
-- Produces: `buildHeadlessPromptCommand(prompt: string, model: string, allowedTools: string): string`, `executePromptHeadless(prompt: string, model?: string, allowedTools?: string, cwd?: string): Promise<ExecutionResult>` — consumed by Task 9 (`approvalTasks.ts`).
+- Produces: `buildHeadlessPromptArgs(prompt: string, model: string, allowedTools: string): string[]`, `executePromptHeadless(prompt: string, model?: string, allowedTools?: string, cwd?: string): Promise<ExecutionResult>` — consumed by Task 9 (`approvalTasks.ts`).
 - Consumes: existing `ExecutionResult` interface (already in `executor.ts`).
 
 This mirrors what mabl's bash wrapper scripts already do by hand (export a long-lived OAuth token because cron can't reach the keychain session, then spawn `claude -p`), but natively inside cronito instead of a bespoke script per task.

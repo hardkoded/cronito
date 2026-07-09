@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
 import path from 'path';
@@ -7,6 +7,7 @@ import { ExecutionLog } from './types.js';
 import { getHistoryFile } from './config.js';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export interface ExecutionResult {
   status: 'success' | 'failure';
@@ -58,9 +59,15 @@ export async function executeCommand(
 
 const CRON_OAUTH_TOKEN_PATH = path.join(os.homedir(), '.claude', 'cron-oauth-token');
 
-export function buildHeadlessPromptCommand(prompt: string, model: string, allowedTools: string): string {
-  const escapedPrompt = prompt.replace(/'/g, `'\\''`);
-  return `claude -p '${escapedPrompt}' --model ${model} --allowedTools "${allowedTools}"`;
+/**
+ * `model`/`allowedTools` come from task config a user could set via `cronito
+ * add`/`edit` — returning an argv array (for execFile, never a shell) means
+ * there's no shell string to escape from in the first place, unlike a
+ * hand-built `claude -p '${prompt}' --model ${model} ...` command string
+ * would need.
+ */
+export function buildHeadlessPromptArgs(prompt: string, model: string, allowedTools: string): string[] {
+  return ['-p', prompt, '--model', model, '--allowedTools', allowedTools];
 }
 
 /**
@@ -94,7 +101,7 @@ export async function executePromptHeadless(
   }
 
   try {
-    const { stdout, stderr } = await execAsync(buildHeadlessPromptCommand(prompt, model, allowedTools), {
+    const { stdout, stderr } = await execFileAsync('claude', buildHeadlessPromptArgs(prompt, model, allowedTools), {
       cwd,
       env,
       timeout: 3600000, // 1 hour timeout, matching executeCommand

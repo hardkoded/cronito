@@ -1,17 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import path from 'path';
 import os from 'os';
-import { buildHeadlessPromptCommand, augmentPathForHeadlessClaude } from './executor.js';
+import { buildHeadlessPromptArgs, augmentPathForHeadlessClaude } from './executor.js';
 
-describe('buildHeadlessPromptCommand', () => {
-  it('wraps the prompt in single quotes with model and allowedTools flags', () => {
-    const command = buildHeadlessPromptCommand('say hi', 'sonnet', 'Bash Read');
-    expect(command).toBe(`claude -p 'say hi' --model sonnet --allowedTools "Bash Read"`);
+describe('buildHeadlessPromptArgs', () => {
+  // An argv array (passed to execFile, never a shell) rather than a shell
+  // command string: model/allowedTools come from task config a user could
+  // set via `cronito add`/`edit`, and no amount of quoting a shell *string*
+  // is as safe as never invoking a shell for these args in the first place.
+  it('returns the claude CLI args in order, unmodified', () => {
+    const args = buildHeadlessPromptArgs('say hi', 'sonnet', 'Bash Read');
+    expect(args).toEqual(['-p', 'say hi', '--model', 'sonnet', '--allowedTools', 'Bash Read']);
   });
 
-  it('escapes embedded single quotes in the prompt', () => {
-    const command = buildHeadlessPromptCommand("it's due", 'sonnet', 'Bash Read');
-    expect(command).toBe(`claude -p 'it'\\''s due' --model sonnet --allowedTools "Bash Read"`);
+  it('passes through shell metacharacters verbatim, since there is no shell to escape from', () => {
+    const args = buildHeadlessPromptArgs('say hi', 'sonnet; rm -rf ~', 'Bash Read" && rm -rf ~ #');
+    expect(args).toEqual(['-p', 'say hi', '--model', 'sonnet; rm -rf ~', '--allowedTools', 'Bash Read" && rm -rf ~ #']);
   });
 });
 

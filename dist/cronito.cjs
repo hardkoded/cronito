@@ -47190,7 +47190,7 @@ __export(executor_exports, {
   DEFAULT_HEADLESS_ALLOWED_TOOLS: () => DEFAULT_HEADLESS_ALLOWED_TOOLS,
   DEFAULT_HEADLESS_MODEL: () => DEFAULT_HEADLESS_MODEL,
   augmentPathForHeadlessClaude: () => augmentPathForHeadlessClaude,
-  buildHeadlessPromptCommand: () => buildHeadlessPromptCommand,
+  buildHeadlessPromptArgs: () => buildHeadlessPromptArgs,
   executeCommand: () => executeCommand,
   executePromptHeadless: () => executePromptHeadless,
   getExecutionHistory: () => getExecutionHistory,
@@ -47228,9 +47228,8 @@ async function executeCommand(command, cwd = process.cwd()) {
     };
   }
 }
-function buildHeadlessPromptCommand(prompt, model, allowedTools) {
-  const escapedPrompt = prompt.replace(/'/g, `'\\''`);
-  return `claude -p '${escapedPrompt}' --model ${model} --allowedTools "${allowedTools}"`;
+function buildHeadlessPromptArgs(prompt, model, allowedTools) {
+  return ["-p", prompt, "--model", model, "--allowedTools", allowedTools];
 }
 function augmentPathForHeadlessClaude(existingPath) {
   const extraDirs = [import_path2.default.join(import_os2.default.homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
@@ -47245,7 +47244,7 @@ async function executePromptHeadless(prompt, model = DEFAULT_HEADLESS_MODEL, all
     env2.CLAUDE_CODE_OAUTH_TOKEN = import_fs_extra2.default.readFileSync(CRON_OAUTH_TOKEN_PATH, "utf-8").trim();
   }
   try {
-    const { stdout, stderr } = await execAsync(buildHeadlessPromptCommand(prompt, model, allowedTools), {
+    const { stdout, stderr } = await execFileAsync("claude", buildHeadlessPromptArgs(prompt, model, allowedTools), {
       cwd,
       env: env2,
       timeout: 36e5,
@@ -47289,7 +47288,7 @@ async function getExecutionHistory(taskId, limit = 50) {
     }
   }).filter((log) => log !== null).filter((log) => !taskId || log.taskId === taskId).reverse().slice(0, limit);
 }
-var import_child_process, import_util, import_os2, import_path2, import_fs_extra2, execAsync, CRON_OAUTH_TOKEN_PATH, DEFAULT_HEADLESS_MODEL, DEFAULT_HEADLESS_ALLOWED_TOOLS;
+var import_child_process, import_util, import_os2, import_path2, import_fs_extra2, execAsync, execFileAsync, CRON_OAUTH_TOKEN_PATH, DEFAULT_HEADLESS_MODEL, DEFAULT_HEADLESS_ALLOWED_TOOLS;
 var init_executor = __esm({
   "src/executor.ts"() {
     "use strict";
@@ -47300,6 +47299,7 @@ var init_executor = __esm({
     import_fs_extra2 = __toESM(require_lib3(), 1);
     init_config();
     execAsync = (0, import_util.promisify)(import_child_process.exec);
+    execFileAsync = (0, import_util.promisify)(import_child_process.execFile);
     CRON_OAUTH_TOKEN_PATH = import_path2.default.join(import_os2.default.homedir(), ".claude", "cron-oauth-token");
     DEFAULT_HEADLESS_MODEL = "sonnet";
     DEFAULT_HEADLESS_ALLOWED_TOOLS = "Bash Read Grep Glob";
@@ -52404,7 +52404,7 @@ init_executor();
 // src/notifier.ts
 var import_child_process2 = require("child_process");
 var import_util2 = require("util");
-var execFileAsync = (0, import_util2.promisify)(import_child_process2.execFile);
+var execFileAsync2 = (0, import_util2.promisify)(import_child_process2.execFile);
 function escapeForAppleScript(value) {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
@@ -52422,7 +52422,7 @@ async function sendMacNotification(title, message, subtitle) {
     parts.push(`subtitle "${escapeForAppleScript(subtitle)}"`);
   }
   try {
-    await execFileAsync("osascript", ["-e", parts.join(" ")]);
+    await execFileAsync2("osascript", ["-e", parts.join(" ")]);
   } catch {
   }
 }
