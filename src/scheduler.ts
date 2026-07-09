@@ -5,24 +5,39 @@ import { executeCommand, logExecution } from './executor.js';
 import { notifyTaskResult } from './notifier.js';
 import { Task, ExecutionLog } from './types.js';
 
+export interface CronWindow {
+  lastExpectedRun: Date;
+  nextExpectedRun: Date;
+}
+
+export function getCronWindow(cron: string, now: Date = new Date()): CronWindow | null {
+  try {
+    const lastExpectedRun = parser.parseExpression(cron, { currentDate: now }).prev().toDate();
+    const nextExpectedRun = parser
+      .parseExpression(cron, { currentDate: lastExpectedRun })
+      .next()
+      .toDate();
+    return { lastExpectedRun, nextExpectedRun };
+  } catch {
+    return null;
+  }
+}
+
+export function isTaskDue(task: Task, now: Date = new Date()): boolean {
+  const window = getCronWindow(task.cron, now);
+  if (!window) return false;
+
+  const timeSincePrevRun = now.getTime() - window.lastExpectedRun.getTime();
+  return timeSincePrevRun >= 0 && timeSincePrevRun < 60000; // within 1 minute
+}
+
 export async function getTasksThatShouldRun(): Promise<Task[]> {
   const tasks = await getAllTasks();
   const now = new Date();
 
   return tasks.filter((task) => {
     if (!task.enabled) return false;
-
-    try {
-      const interval = parser.parseExpression(task.cron);
-      const prevRun = interval.prev().toDate();
-
-      // Check if current time is between the previous run and now
-      // (with a 1-minute window for cron execution)
-      const timeSincePrevRun = now.getTime() - prevRun.getTime();
-      return timeSincePrevRun >= 0 && timeSincePrevRun < 60000; // within 1 minute
-    } catch {
-      return false;
-    }
+    return isTaskDue(task, now);
   });
 }
 
