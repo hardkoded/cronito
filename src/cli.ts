@@ -9,6 +9,13 @@ import { runScheduler, validateCronExpression, getUpcomingTasks, getTaskMetrics 
 import { getExecutionHistory } from './executor.js';
 import { renderTasksTable, renderUpcomingTasksTable, renderExecutionLogs, renderDashboard } from './ui.js';
 import { runInit } from './init.js';
+import {
+  checkApprovalFallbacks,
+  getPendingApprovalTasks,
+  completeApprovalTask,
+  validateLiveSessionCron,
+  parseDurationMs,
+} from './approvalTasks.js';
 import { Task } from './types.js';
 
 const program = new Command();
@@ -106,9 +113,61 @@ program
       } else {
         // Run all pending tasks (default behavior)
         await runScheduler();
+        await checkApprovalFallbacks();
       }
     } catch (error) {
       console.error(chalk.red('Error running scheduler:'), error);
+      process.exit(1);
+    }
+  });
+
+// ============= PENDING APPROVAL PROMPTS COMMAND =============
+program
+  .command('pending-approval-prompts')
+  .description('List due tasks that require a live Claude Code session (polled by /cronito start-loop)')
+  .action(async () => {
+    try {
+      const pending = await getPendingApprovalTasks();
+      console.log(JSON.stringify(pending));
+    } catch (error) {
+      console.error(chalk.red('Error fetching pending approval prompts:'), error);
+      process.exit(1);
+    }
+  });
+
+// ============= COMPLETE COMMAND =============
+program
+  .command('complete <taskId>')
+  .description('Record the result of a live-session task run (called by /cronito start-loop after executing a prompt)')
+  .requiredOption('--status <status>', 'success or failure')
+  .option('--duration <ms>', 'how long the run took, in milliseconds', '0')
+  .option('--error <message>', 'error message when status is failure')
+  .action(async (taskId: string, options: { status: string; duration: string; error?: string }) => {
+    try {
+      if (options.status !== 'success' && options.status !== 'failure') {
+        console.error(chalk.red(`Invalid --status: ${options.status} (expected "success" or "failure")`));
+        process.exit(1);
+        return;
+      }
+
+      const durationMs = parseDurationMs(options.duration);
+      if (durationMs === null) {
+        console.error(chalk.red(`Invalid --duration: ${options.duration} (expected a number of milliseconds)`));
+        process.exit(1);
+        return;
+      }
+
+      const task = await getTask(taskId);
+      if (!task) {
+        console.error(chalk.red(`Task not found: ${taskId}`));
+        process.exit(1);
+        return;
+      }
+
+      await completeApprovalTask(taskId, options.status, durationMs, options.error);
+      console.log(chalk.green(`✓ Recorded ${options.status} for "${task.name}"`));
+    } catch (error) {
+      console.error(chalk.red('Error completing task:'), error);
       process.exit(1);
     }
   });
@@ -127,40 +186,72 @@ program
           validate: (val) => (val ? true : 'Task name is required'),
         },
         {
+          type: 'confirm',
+          name: 'requiresLiveSession',
+          message: 'Does this need a live Claude Code session to run (e.g. needs your approval mid-flow)?',
+          default: false,
+        },
+        {
           type: 'input',
           name: 'command',
           message: 'Command to run:',
+          when: (a) => !a.requiresLiveSession,
           validate: (val) => (val ? true : 'Command is required'),
         },
         {
           type: 'input',
           name: 'pwd',
           message: 'Working directory:',
+          when: (a) => !a.requiresLiveSession,
           default: process.cwd(),
+        },
+        {
+          type: 'input',
+          name: 'prompt',
+          message: 'Slash-command or prompt to run in the live session:',
+          when: (a) => a.requiresLiveSession,
+          validate: (val) => (val ? true : 'Prompt is required'),
+        },
+        {
+          type: 'input',
+          name: 'prepPrompt',
+          message:
+            'Anything safe to prep headlessly ahead of time? Must not take the gated action itself (leave blank to skip):',
+          when: (a) => a.requiresLiveSession,
         },
         {
           type: 'list',
           name: 'cronPreset',
           message: 'When should it run?',
-          choices: [
-            { name: 'Every minute', value: '* * * * *' },
-            { name: 'Every 5 minutes', value: '*/5 * * * *' },
-            { name: 'Every 15 minutes', value: '*/15 * * * *' },
-            { name: 'Every 30 minutes', value: '*/30 * * * *' },
-            { name: 'Every hour', value: '0 * * * *' },
-            { name: 'Daily at 9 AM', value: '0 9 * * *' },
-            { name: 'Every Monday at 8 AM', value: '0 8 * * 1' },
-            { name: 'Custom cron expression', value: 'custom' },
-          ],
+          choices: (a) => {
+            const presets = [
+              { name: 'Every minute', value: '* * * * *' },
+              { name: 'Every 5 minutes', value: '*/5 * * * *' },
+              { name: 'Every 15 minutes', value: '*/15 * * * *' },
+              { name: 'Every 30 minutes', value: '*/30 * * * *' },
+              { name: 'Every hour', value: '0 * * * *' },
+              { name: 'Daily at 9 AM', value: '0 9 * * *' },
+              { name: 'Every Monday at 8 AM', value: '0 8 * * 1' },
+              { name: 'Custom cron expression', value: 'custom' },
+            ];
+            // A live-session task fires more often than its grace window can react
+            // to if scheduled every minute, so that preset isn't offered for one.
+            return a.requiresLiveSession ? presets.filter((p) => p.value !== '* * * * *') : presets;
+          },
         },
         {
           type: 'input',
           name: 'cron',
           message: 'Enter cron expression (minute, hour, day, month, day-of-week):',
           when: (answers) => answers.cronPreset === 'custom',
-          validate: (val) => {
+          validate: (val, answers) => {
             const result = validateCronExpression(val);
-            return result.valid ? true : result.error || 'Invalid cron expression';
+            if (!result.valid) return result.error || 'Invalid cron expression';
+            if (answers?.requiresLiveSession) {
+              const liveSessionResult = validateLiveSessionCron(val);
+              if (!liveSessionResult.valid) return liveSessionResult.error || 'Invalid cron expression';
+            }
+            return true;
           },
         },
         {
@@ -181,13 +272,20 @@ program
       const task: Task = {
         id: uuidv4(),
         name: answers.name,
-        command: answers.command,
+        command: answers.command ?? '',
         cron,
-        pwd: answers.pwd,
+        pwd: answers.pwd ?? process.cwd(),
         enabled: true,
         notifyOnFailure: answers.notifyOnFailure,
         notifyOnSuccess: answers.notifyOnSuccess,
         createdAt: new Date().toISOString(),
+        ...(answers.requiresLiveSession
+          ? {
+              requiresLiveSession: true,
+              prompt: answers.prompt,
+              prepPrompt: answers.prepPrompt || undefined,
+            }
+          : {}),
       };
 
       await addTask(task);
@@ -236,25 +334,54 @@ program
           default: task.name,
         },
         {
+          type: 'confirm',
+          name: 'requiresLiveSession',
+          message: 'Does this need a live Claude Code session to run (e.g. needs your approval mid-flow)?',
+          default: task.requiresLiveSession === true,
+        },
+        {
           type: 'input',
           name: 'command',
           message: 'Command to run:',
           default: task.command,
+          when: (a) => !a.requiresLiveSession,
         },
         {
           type: 'input',
           name: 'pwd',
           message: 'Working directory:',
           default: task.pwd,
+          when: (a) => !a.requiresLiveSession,
+        },
+        {
+          type: 'input',
+          name: 'prompt',
+          message: 'Slash-command or prompt to run in the live session:',
+          default: task.prompt,
+          when: (a) => a.requiresLiveSession,
+          validate: (val) => (val ? true : 'Prompt is required'),
+        },
+        {
+          type: 'input',
+          name: 'prepPrompt',
+          message:
+            'Anything safe to prep headlessly ahead of time? Must not take the gated action itself (leave blank to skip):',
+          default: task.prepPrompt,
+          when: (a) => a.requiresLiveSession,
         },
         {
           type: 'input',
           name: 'cron',
           message: 'Cron expression:',
           default: task.cron,
-          validate: (val) => {
+          validate: (val, answers) => {
             const result = validateCronExpression(val);
-            return result.valid ? true : result.error || 'Invalid cron expression';
+            if (!result.valid) return result.error || 'Invalid cron expression';
+            if (answers?.requiresLiveSession) {
+              const liveSessionResult = validateLiveSessionCron(val);
+              if (!liveSessionResult.valid) return liveSessionResult.error || 'Invalid cron expression';
+            }
+            return true;
           },
         },
         {
@@ -271,7 +398,17 @@ program
         },
       ]);
 
-      await updateTask(task.id, answers);
+      await updateTask(task.id, {
+        name: answers.name,
+        command: answers.command ?? '',
+        pwd: answers.pwd ?? task.pwd,
+        cron: answers.cron,
+        notifyOnFailure: answers.notifyOnFailure,
+        notifyOnSuccess: answers.notifyOnSuccess,
+        requiresLiveSession: answers.requiresLiveSession || undefined,
+        prompt: answers.requiresLiveSession ? answers.prompt : undefined,
+        prepPrompt: answers.requiresLiveSession ? answers.prepPrompt || undefined : undefined,
+      });
       console.log(chalk.green(`✓ Task "${answers.name}" updated`));
     } catch (error) {
       console.error(chalk.red('Error editing task:'), error);

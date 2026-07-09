@@ -1,2 +1,4 @@
 node_modules/
 typecheck-out/
+.superpowers/
+docs/superpowers/

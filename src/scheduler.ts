@@ -5,24 +5,40 @@ import { executeCommand, logExecution } from './executor.js';
 import { notifyTaskResult } from './notifier.js';
 import { Task, ExecutionLog } from './types.js';
 
+export interface CronWindow {
+  lastExpectedRun: Date;
+  nextExpectedRun: Date;
+}
+
+export function getCronWindow(cron: string, now: Date = new Date()): CronWindow | null {
+  try {
+    const lastExpectedRun = parser.parseExpression(cron, { currentDate: now }).prev().toDate();
+    const nextExpectedRun = parser
+      .parseExpression(cron, { currentDate: lastExpectedRun })
+      .next()
+      .toDate();
+    return { lastExpectedRun, nextExpectedRun };
+  } catch {
+    return null;
+  }
+}
+
+export function isTaskDue(task: Task, now: Date = new Date()): boolean {
+  const window = getCronWindow(task.cron, now);
+  if (!window) return false;
+
+  const timeSincePrevRun = now.getTime() - window.lastExpectedRun.getTime();
+  return timeSincePrevRun >= 0 && timeSincePrevRun < 60000; // within 1 minute
+}
+
 export async function getTasksThatShouldRun(): Promise<Task[]> {
   const tasks = await getAllTasks();
   const now = new Date();
 
   return tasks.filter((task) => {
     if (!task.enabled) return false;
-
-    try {
-      const interval = parser.parseExpression(task.cron);
-      const prevRun = interval.prev().toDate();
-
-      // Check if current time is between the previous run and now
-      // (with a 1-minute window for cron execution)
-      const timeSincePrevRun = now.getTime() - prevRun.getTime();
-      return timeSincePrevRun >= 0 && timeSincePrevRun < 60000; // within 1 minute
-    } catch {
-      return false;
-    }
+    if (task.requiresLiveSession) return false;
+    return isTaskDue(task, now);
   });
 }
 
@@ -192,41 +208,34 @@ export async function getTaskMetrics(
 
 function checkIfStalled(task: Task, lastRun?: any): boolean {
   // A task is stalled if it hasn't run when it should have
-  // Check if the last expected run time has passed and we haven't logged it
-  try {
-    const interval = parser.parseExpression(task.cron);
-    const lastExpectedRun = interval.prev().toDate();
-    const now = new Date();
+  const window = getCronWindow(task.cron);
+  if (!window) return false;
 
-    // If last expected run was more than 5 minutes ago, consider it stalled
-    const timeSinceExpected = now.getTime() - lastExpectedRun.getTime();
-    const fiveMinutes = 5 * 60 * 1000;
+  const now = new Date();
+  const timeSinceExpected = now.getTime() - window.lastExpectedRun.getTime();
+  // requiresLiveSession tasks are expected to sit unclaimed while waiting on
+  // a human, so they get a much longer stale threshold than cron-driven ones.
+  const staleThreshold = task.requiresLiveSession ? 24 * 60 * 60 * 1000 : 5 * 60 * 1000;
 
-    if (timeSinceExpected > fiveMinutes) {
-      // Check if we have a recent log for this time
-      if (!lastRun || new Date(lastRun.timestamp).getTime() < lastExpectedRun.getTime()) {
-        return true;
-      }
+  if (timeSinceExpected > staleThreshold) {
+    // Check if we have a recent log for this time
+    if (!lastRun || new Date(lastRun.timestamp).getTime() < window.lastExpectedRun.getTime()) {
+      return true;
     }
-    return false;
-  } catch {
-    return false;
   }
+  return false;
 }
 
 function calculateStalledTime(task: Task): string {
-  try {
-    const interval = parser.parseExpression(task.cron);
-    const lastExpectedRun = interval.prev().toDate();
-    const now = new Date();
-    const stalledMs = now.getTime() - lastExpectedRun.getTime();
+  const window = getCronWindow(task.cron);
+  if (!window) return 'unknown';
 
-    const minutes = Math.floor(stalledMs / 60000);
-    const hours = Math.floor(stalledMs / 3600000);
+  const now = new Date();
+  const stalledMs = now.getTime() - window.lastExpectedRun.getTime();
 
-    if (hours > 0) return `${hours} hour${hours !== 1 ? 's' : ''} ${minutes % 60} min`;
-    return `${minutes} minute${minutes !== 1 ? 's' : ''}`;
-  } catch {
-    return 'unknown';
-  }
+  const minutes = Math.floor(stalledMs / 60000);
+  const hours = Math.floor(stalledMs / 3600000);
+
+  if (hours > 0) return `${hours} hour${hours !== 1 ? 's' : ''} ${minutes % 60} min`;
+  return `${minutes} minute${minutes !== 1 ? 's' : ''}`;
 }

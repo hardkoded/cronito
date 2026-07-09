@@ -66,3 +66,15 @@ export async function notifyTaskResult(
     await sendMacNotification(`✓ ${task.name} succeeded`, `Completed in ${durationSeconds}s`);
   }
 }
+
+/**
+ * Notify that a requiresLiveSession task is due — it cannot run headlessly,
+ * so this is its only signal when no `/cronito start-loop` session is around
+ * to claim it.
+ */
+export async function notifyApprovalTaskDue(task: Task): Promise<void> {
+  const detail = task.prompt
+    ? `Run "${task.prompt}" — needs your approval, can't run headlessly.`
+    : "Needs your approval, can't run headlessly.";
+  await sendMacNotification(`⏰ ${task.name} is due`, detail);
+}
